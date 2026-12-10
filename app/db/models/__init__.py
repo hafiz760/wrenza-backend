@@ -3,6 +3,7 @@ from app.db.models.product import Product, ProductImage, ProductSlugHistory, Cat
 from app.db.models.order import Order, OrderItem
 from app.db.models.review import Review, Testimonial
 from app.db.models.promotion import Discount, Banner
+from app.db.models.bundle import BundleOffer
 from app.db.models.wishlist import Wishlist
 from app.db.models.contact import ContactSubmission, NewsletterSubscriber
 from app.db.models.activity_log import ActivityLog
@@ -29,6 +30,7 @@ __all__ = [
     "Testimonial",
     "Discount",
     "Banner",
+    "BundleOffer",
     "Wishlist",
     "ContactSubmission",
     "NewsletterSubscriber",
