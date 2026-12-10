@@ -96,6 +96,7 @@ def create_app() -> FastAPI:
     from app.api.public.contact import router as public_contact
     from app.api.public.instagram import router as public_instagram
     from app.api.public.checkout import router as public_checkout
+    from app.api.public.bundles import router as public_bundles
     from app.api.public.webhooks import router as public_webhooks
 
     app.include_router(public_products, prefix="/api/v1")
@@ -108,6 +109,7 @@ def create_app() -> FastAPI:
     app.include_router(public_contact, prefix="/api/v1")
     app.include_router(public_instagram, prefix="/api/v1")
     app.include_router(public_checkout, prefix="/api/v1")
+    app.include_router(public_bundles, prefix="/api/v1")
     app.include_router(public_webhooks, prefix="/api/v1")
 
     # Auth routes
@@ -134,6 +136,7 @@ def create_app() -> FastAPI:
     from app.api.admin.users import router as admin_users
     from app.api.admin.banners import router as admin_banners
     from app.api.admin.discounts import router as admin_discounts
+    from app.api.admin.bundles import router as admin_bundles
     from app.api.admin.testimonials import router as admin_testimonials
     from app.api.admin.upload import router as admin_upload
     from app.api.admin.analytics import router as admin_analytics
@@ -155,6 +158,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_users, prefix="/api/v1/admin")
     app.include_router(admin_banners, prefix="/api/v1/admin")
     app.include_router(admin_discounts, prefix="/api/v1/admin")
+    app.include_router(admin_bundles, prefix="/api/v1/admin")
     app.include_router(admin_testimonials, prefix="/api/v1/admin")
     app.include_router(admin_upload, prefix="/api/v1/admin")
     app.include_router(admin_analytics, prefix="/api/v1/admin")

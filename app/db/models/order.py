@@ -65,6 +65,12 @@ class Order(Base, UUIDMixin, TimestampMixin):
     # created, null for Cash on Delivery orders.
     payment_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
     discount_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Set when a bundle offer (not a code) produced `discount`. The snapshot
+    # keeps title and percentage readable after the offer is edited or removed.
+    bundle_offer_id: Mapped[str | None] = mapped_column(
+        ForeignKey("bundle_offers.id", ondelete="SET NULL"), nullable=True
+    )
+    bundle_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     tracking_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)

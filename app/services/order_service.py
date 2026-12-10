@@ -16,7 +16,7 @@ from app.db.models.product import Product
 from app.db.models.variation import ProductVariation, VariationAttributeValue
 from app.db.models.user import Address, User
 from app.utils.cache import cache_delete_pattern
-from app.services import settings_service
+from app.services import bundle_service, settings_service
 from app.services.product_service import _pick_featured, _product_to_list_out
 from app.schemas.order import (
     OrderStatusLogEntry,
@@ -26,6 +26,7 @@ from app.schemas.order import (
     OrderItemOut,
     OrderStatusUpdate,
 )
+from app.schemas.bundle import QuoteBundle, QuoteLine, QuoteOut
 from app.schemas.common import PaginatedResponse
 from app.tasks.queue import enqueue
 
@@ -87,16 +88,9 @@ async def _pricing(db: AsyncSession, subtotal: Decimal) -> tuple[Decimal, Decima
     return shipping, tax
 
 
-async def _reserve_line_item(db: AsyncSession, item_data) -> tuple[dict, Decimal]:
-    """Validate one checkout line, reserve its stock, and build its snapshot.
-
-    Single source of truth for both the guest checkout and the authenticated
-    order path — they previously carried identical copies of this logic, which
-    is how the two drifted apart in the first place.
-
-    Stock is taken from the variation for variable products and from the product
-    itself for simple ones.
-    """
+async def _resolve_line(db: AsyncSession, item_data):
+    """Validate one line and price it. Read-only: no stock is touched, so the
+    quote endpoint and the real reservation cannot disagree on price."""
     result = await db.execute(
         select(Product)
         .options(selectinload(Product.images), selectinload(Product.category))
@@ -141,6 +135,23 @@ async def _reserve_line_item(db: AsyncSession, item_data) -> tuple[dict, Decimal
             )
         stock_holder = product
         unit_price = Decimal(str(product.price))
+
+    return product, variation_id, stock_holder, unit_price
+
+
+async def _reserve_line_item(db: AsyncSession, item_data) -> tuple[dict, Decimal]:
+    """Validate one checkout line, reserve its stock, and build its snapshot.
+
+    Single source of truth for both the guest checkout and the authenticated
+    order path — they previously carried identical copies of this logic, which
+    is how the two drifted apart in the first place.
+
+    Stock is taken from the variation for variable products and from the product
+    itself for simple ones.
+    """
+    product, variation_id, stock_holder, unit_price = await _resolve_line(
+        db, item_data
+    )
 
     if stock_holder.stock < item_data.quantity:
         raise HTTPException(
@@ -187,6 +198,7 @@ async def _reserve_line_item(db: AsyncSession, item_data) -> tuple[dict, Decimal
     return (
         {
             "product_id": product.id,
+            "category_id": product.category_id,
             "variation_id": variation_id,
             "product_snapshot": snapshot,
             "quantity": item_data.quantity,
@@ -194,6 +206,57 @@ async def _reserve_line_item(db: AsyncSession, item_data) -> tuple[dict, Decimal
         },
         unit_price * item_data.quantity,
     )
+
+
+def _merge_items(items):
+    """Collapse repeated product+variation lines into one with summed quantity,
+    so two bundle slots holding the same colour are stock-checked together."""
+    merged: dict[tuple, object] = {}
+    for item in items:
+        key = (str(item.product_id), str(getattr(item, "variation_id", None) or ""))
+        if key in merged:
+            merged[key] = merged[key].model_copy(
+                update={"quantity": merged[key].quantity + item.quantity}
+            )
+        else:
+            merged[key] = item
+    return list(merged.values())
+
+
+async def _resolve_discount(
+    db: AsyncSession, code: str | None, lines: list[dict], subtotal: Decimal
+) -> tuple[Decimal, str | None, dict | None]:
+    """Pick the order's single discount: a bundle offer or a code, never both.
+
+    Whichever saves more wins; the code is only consumed when it wins, so a
+    customer is not charged a code use for a discount they did not receive.
+    Returns (amount, code_used, bundle_hit).
+    """
+    from app.services.promotion_service import validate_discount
+
+    bundle = await bundle_service.best_for_cart(db, lines)
+    bundle_amount = bundle["savings"] if bundle else Decimal("0")
+
+    if not code:
+        return bundle_amount, None, bundle if bundle_amount > 0 else None
+
+    preview = await validate_discount(db, code, float(subtotal))
+    if not preview:
+        raise HTTPException(
+            status_code=400,
+            detail="This discount code is invalid, expired, used up, or the order minimum is not met.",
+        )
+    code_amount = Decimal(str(preview["amount"]))
+    if bundle_amount >= code_amount and bundle_amount > 0:
+        return bundle_amount, None, bundle
+
+    consumed = await validate_discount(db, code, float(subtotal), consume=True)
+    if not consumed:
+        raise HTTPException(
+            status_code=400,
+            detail="This discount code is invalid, expired, used up, or the order minimum is not met.",
+        )
+    return Decimal(str(consumed["amount"])), code, None
 
 
 async def _generate_order_number(db: AsyncSession) -> str:
@@ -244,27 +307,16 @@ async def create_order(
     subtotal = Decimal("0")
     order_items = []
 
-    for item_data in data.items:
+    for item_data in _merge_items(data.items):
         line, line_total = await _reserve_line_item(db, item_data)
         order_items.append(line)
         subtotal += line_total
 
     shipping, tax = await _pricing(db, subtotal)
 
-    # Apply discount
-    discount = Decimal("0")
-    if data.discount_code:
-        from app.services.promotion_service import validate_discount
-
-        discount_result = await validate_discount(
-            db, data.discount_code, float(subtotal), consume=True
-        )
-        if not discount_result:
-            raise HTTPException(
-                status_code=400,
-                detail="This discount code is invalid, expired, used up, or the order minimum is not met.",
-            )
-        discount = Decimal(str(discount_result["amount"]))
+    discount, code_used, bundle = await _resolve_discount(
+        db, data.discount_code, order_items, subtotal
+    )
 
     total = subtotal + shipping + tax - discount
 
@@ -283,7 +335,9 @@ async def create_order(
         total=float(total),
         shipping_address=shipping_address,
         payment_method="Cash on Delivery",
-        discount_code=data.discount_code,
+        discount_code=code_used,
+        bundle_offer_id=bundle["offer"].id if bundle else None,
+        bundle_snapshot=bundle_service.snapshot(bundle) if bundle else None,
         phone=data.phone,
         notes=data.notes,
     )
@@ -333,26 +387,16 @@ async def _build_order(
     subtotal = Decimal("0")
     order_items = []
 
-    for item_data in data.items:
+    for item_data in _merge_items(data.items):
         line, line_total = await _reserve_line_item(db, item_data)
         order_items.append(line)
         subtotal += line_total
 
     shipping, tax = await _pricing(db, subtotal)
 
-    discount = Decimal("0")
-    if data.discount_code:
-        from app.services.promotion_service import validate_discount
-
-        discount_result = await validate_discount(
-            db, data.discount_code, float(subtotal), consume=True
-        )
-        if not discount_result:
-            raise HTTPException(
-                status_code=400,
-                detail="This discount code is invalid, expired, used up, or the order minimum is not met.",
-            )
-        discount = Decimal(str(discount_result["amount"]))
+    discount, code_used, bundle = await _resolve_discount(
+        db, data.discount_code, order_items, subtotal
+    )
 
     total = subtotal + shipping + tax - discount
 
@@ -380,7 +424,9 @@ async def _build_order(
         total=float(total),
         shipping_address=shipping_address,
         payment_method=payment_method,
-        discount_code=data.discount_code,
+        discount_code=code_used,
+        bundle_offer_id=bundle["offer"].id if bundle else None,
+        bundle_snapshot=bundle_service.snapshot(bundle) if bundle else None,
         phone=data.phone,
         email=data.email,
         guest_first_name=data.first_name if not user_id else None,
@@ -403,6 +449,84 @@ async def _build_order(
         )
 
     return order
+
+
+async def quote_cart(db: AsyncSession, data) -> QuoteOut:
+    """Price a cart exactly as checkout would, without reserving anything or
+    consuming a code. The storefront shows these numbers, never its own."""
+    lines: list[dict] = []
+    subtotal = Decimal("0")
+    for item in _merge_items(data.items):
+        product, variation_id, stock_holder, unit_price = await _resolve_line(db, item)
+        if stock_holder.stock < item.quantity:
+            raise HTTPException(
+                status_code=400, detail=f"Insufficient stock for {product.name}"
+            )
+        lines.append(
+            {
+                "product_id": product.id,
+                "category_id": product.category_id,
+                "variation_id": variation_id,
+                "quantity": item.quantity,
+                "unit_price": float(unit_price),
+            }
+        )
+        subtotal += unit_price * item.quantity
+
+    # Same rule as checkout, minus consuming the code.
+    from app.services.promotion_service import validate_discount
+
+    bundle = await bundle_service.best_for_cart(db, lines)
+    bundle_amount = bundle["savings"] if bundle else Decimal("0")
+    code_amount, code_used = Decimal("0"), None
+    if data.discount_code:
+        preview = await validate_discount(db, data.discount_code, float(subtotal))
+        if not preview:
+            raise HTTPException(
+                status_code=400,
+                detail="This discount code is invalid, expired, used up, or the order minimum is not met.",
+            )
+        code_amount, code_used = Decimal(str(preview["amount"])), preview["code"]
+
+    if bundle_amount > 0 and bundle_amount >= code_amount:
+        discount, code_used, applied = bundle_amount, None, bundle
+    else:
+        discount, applied = code_amount, None
+
+    shipping, tax = await _pricing(db, subtotal)
+    return QuoteOut(
+        lines=[
+            QuoteLine(
+                product_id=str(l["product_id"]),
+                variation_id=str(l["variation_id"]) if l["variation_id"] else None,
+                quantity=l["quantity"],
+                unit_price=l["unit_price"],
+                line_total=round(l["unit_price"] * l["quantity"], 2),
+            )
+            for l in lines
+        ],
+        subtotal=float(subtotal),
+        # Shown even at 0% so the UI can say "add 1 more to save 20%".
+        bundle=(
+            QuoteBundle(
+                offer_id=str((applied or bundle)["offer"].id),
+                slug=(applied or bundle)["offer"].slug,
+                title=(applied or bundle)["offer"].title,
+                percentage=(applied or bundle)["percentage"],
+                eligible_quantity=(applied or bundle)["eligible_quantity"],
+                savings=float((applied or bundle)["savings"]),
+                next_tier_quantity=(applied or bundle)["next_tier_quantity"],
+                next_tier_percentage=(applied or bundle)["next_tier_percentage"],
+            )
+            if bundle
+            else None
+        ),
+        discount_code=code_used,
+        discount=float(discount),
+        shipping=float(shipping),
+        tax=float(tax),
+        total=float(subtotal + shipping + tax - discount),
+    )
 
 
 async def _refetch(db: AsyncSession, order_id) -> Order:

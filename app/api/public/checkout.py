@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.core.deps import DbSession, OptionalUser, RedisClient
+from app.schemas.bundle import QuoteOut, QuoteRequest
 from app.schemas.order import CheckoutRequest, SafepayInitiateOut
 from app.schemas.promotion import DiscountValidationOut, DiscountValidationRequest
 from app.services import order_service
@@ -21,6 +22,13 @@ async def validate_checkout_discount(data: DiscountValidationRequest, db: DbSess
             detail="This discount code is invalid, expired, used up, or the order minimum is not met.",
         )
     return result
+
+
+@router.post("/checkout/quote", response_model=QuoteOut)
+async def quote_checkout(data: QuoteRequest, db: DbSession):
+    """Price a cart (bundle saving, shipping, tax, total) without reserving
+    stock or consuming a code. The storefront displays these numbers."""
+    return await order_service.quote_cart(db, data)
 
 
 @router.post("/checkout")
