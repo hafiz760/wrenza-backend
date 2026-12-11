@@ -42,6 +42,18 @@ async def checkout(
     return await order_service.create_checkout_order(db, data, user_id=user_id, redis=redis)
 
 
+@router.post("/checkout/bank-transfer")
+async def checkout_bank_transfer(
+    data: CheckoutRequest, db: DbSession, user: OptionalUser, redis: RedisClient
+):
+    """Place an order paid by bank deposit. It stays `unpaid` until an admin
+    has checked the customer's receipt."""
+    user_id = user.id if user else None
+    return await order_service.create_bank_transfer_order(
+        db, data, user_id=user_id, redis=redis
+    )
+
+
 @router.post("/checkout/safepay", response_model=SafepayInitiateOut)
 async def checkout_safepay(
     data: CheckoutRequest, db: DbSession, user: OptionalUser, redis: RedisClient

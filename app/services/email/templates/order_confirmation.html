@@ -16,16 +16,36 @@
 
 {% include "_order_lines.html" %}
 
-{# Cash on delivery is the only payment method, so the amount to have ready
-   is the most useful thing this email can tell someone. #}
+{# For cash on delivery the amount to have ready is the most useful thing this
+   email can tell someone; for a bank deposit it is where to send the money. #}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
        style="margin:0 0 24px;background-color:#f7f7f7;">
   <tr>
     <td style="padding:16px 18px;">
+      {% if bank %}
+      <p style="margin:0;font-weight:600;">Bank deposit: please transfer {{ total | money }}</p>
+      <p style="margin:10px 0 0;font-size:14px;line-height:1.8;">
+        {% if bank.bank_name %}Bank: {{ bank.bank_name }}<br />{% endif %}
+        Account title: {{ bank.account_title }}<br />
+        {% if bank.account_number %}Account number: {{ bank.account_number }}<br />{% endif %}
+        {% if bank.iban %}IBAN: {{ bank.iban }}<br />{% endif %}
+        {% if bank.branch %}Branch: {{ bank.branch }}{% endif %}
+      </p>
+      <p style="margin:10px 0 0;font-size:14px;color:#6b7280;">
+        After the transfer, send the receipt or a screenshot with your order
+        number {{ order_number }}{% if bank.proof_whatsapp %} on WhatsApp
+        (+{{ bank.proof_whatsapp }}){% endif %}{% if bank.proof_email %}{% if bank.proof_whatsapp %} or{% endif %}
+        by email to {{ bank.proof_email }}{% endif %}. We ship once the payment is confirmed.
+      </p>
+      {% elif payment_method == "Safepay" %}
+      <p style="margin:0;font-weight:600;">Paid online</p>
+      <p style="margin:4px 0 0;font-size:14px;color:#6b7280;">Nothing more to pay.</p>
+      {% else %}
       <p style="margin:0;font-weight:600;">Cash on delivery</p>
       <p style="margin:4px 0 0;font-size:14px;color:#6b7280;">
         Have {{ total | money }} ready when the courier arrives. Nothing to pay now.
       </p>
+      {% endif %}
     </td>
   </tr>
 </table>

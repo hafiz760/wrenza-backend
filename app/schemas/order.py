@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import EmailStr, Field, field_validator
 
@@ -136,6 +136,12 @@ class OrderOut(CamelModel):
 class OrderStatusUpdate(CamelModel):
     status: Annotated[str, Field(min_length=1, max_length=20)]
     tracking_number: Annotated[str, Field(min_length=1, max_length=100)] | None = None
+
+
+class PaymentStatusUpdate(CamelModel):
+    """Set by an admin after checking a bank deposit receipt."""
+
+    payment_status: Literal["paid", "unpaid"]
 
 
 class SafepayInitiateOut(CamelModel):

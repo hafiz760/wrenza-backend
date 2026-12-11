@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, func
+from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, UUIDMixin
@@ -32,6 +32,18 @@ class StoreSettings(Base, UUIDMixin):
     # down (e.g. a Safepay outage) without touching env vars or redeploying.
     # The storefront only offers "pay online" at checkout when this is on.
     safepay_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Bank deposit: the customer transfers the money and sends a receipt. The
+    # account is printed on the storefront, so none of this is secret.
+    bank_transfer_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    bank_name: Mapped[str | None] = mapped_column(String(100))
+    bank_account_title: Mapped[str | None] = mapped_column(String(150))
+    bank_account_number: Mapped[str | None] = mapped_column(String(50))
+    bank_iban: Mapped[str | None] = mapped_column(String(50))
+    bank_branch: Mapped[str | None] = mapped_column(String(150))
+    bank_qr_url: Mapped[str | None] = mapped_column(String(500))
+    bank_instructions: Mapped[str | None] = mapped_column(Text)
+    bank_proof_whatsapp: Mapped[str | None] = mapped_column(String(20))
+    bank_proof_email: Mapped[str | None] = mapped_column(String(255))
     # Managed in dashboard settings so credentials can change without redeploys.
     instagram_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     instagram_business_id: Mapped[str | None] = mapped_column(String(255))
