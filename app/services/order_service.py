@@ -31,6 +31,9 @@ from app.schemas.common import PaginatedResponse
 from app.tasks.queue import enqueue
 
 
+BANK_TRANSFER = "Bank Transfer"
+
+
 def _order_to_out(order: Order) -> OrderOut:
     items = [
         OrderItemOut(
@@ -553,6 +556,60 @@ async def create_checkout_order(
     await enqueue("send_order_confirmation", str(order.id))
 
     order = await _refetch(db, order.id)
+    return _order_to_out(order)
+
+
+async def create_bank_transfer_order(
+    db: AsyncSession,
+    data: CheckoutRequest,
+    user_id: str | None = None,
+    redis: Redis | None = None,
+) -> OrderOut:
+    """Same stock reservation and pricing as Cash on Delivery. The money
+    arrives outside this system, so the order starts `unpaid`."""
+    store_settings = await settings_service.get_or_create(db)
+    if not store_settings.bank_transfer_enabled:
+        raise HTTPException(status_code=403, detail="Bank deposit is currently unavailable.")
+
+    order = await _build_order(db, data, user_id, BANK_TRANSFER)
+    await db.commit()
+    await _invalidate_product_cache(redis)
+
+    await enqueue("send_order_confirmation", str(order.id))
+
+    order = await _refetch(db, order.id)
+    return _order_to_out(order)
+
+
+async def set_payment_status(
+    db: AsyncSession, order_id: str, payment_status: str, admin_id: str | None = None
+) -> OrderOut:
+    """Record that a bank deposit was (or was not) received. Safepay orders are
+    confirmed by its webhook and cannot be changed by hand."""
+    order = await db.scalar(
+        select(Order).options(selectinload(Order.items)).where(Order.id == order_id)
+    )
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.payment_method != BANK_TRANSFER:
+        raise HTTPException(
+            status_code=400,
+            detail="Payment status can only be changed on bank deposit orders.",
+        )
+
+    previous = order.payment_status
+    order.payment_status = payment_status
+    db.add(
+        ActivityLog(
+            user_id=admin_id,
+            action="order_payment_status_changed",
+            entity="order",
+            entity_id=str(order.id),
+            details={"from": previous, "to": payment_status},
+        )
+    )
+    await db.commit()
+    await db.refresh(order)
     return _order_to_out(order)
 
 

@@ -26,6 +26,13 @@
   </tr>
 </table>
 
+{% if payment_method == "Bank Transfer" %}
+<p style="margin:0 0 24px;padding:14px 16px;background-color:#fdf3d8;font-size:14px;">
+  <strong>Bank deposit.</strong> Wait for the receipt and mark the order paid
+  before shipping.
+</p>
+{% endif %}
+
 <p style="margin:0 0 6px;font-size:11px;letter-spacing:1.5px;color:#6b7280;
           text-transform:uppercase;">To pack</p>
 {% include "_order_lines.html" %}

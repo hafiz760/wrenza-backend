@@ -21,3 +21,18 @@ async def get_or_create(db: AsyncSession) -> StoreSettings:
         await db.commit()
         await db.refresh(settings)
     return settings
+
+
+def bank_details(s: StoreSettings) -> dict:
+    """The bank deposit account, shared by the storefront and the order email."""
+    return {
+        "bank_name": s.bank_name,
+        "account_title": s.bank_account_title,
+        "account_number": s.bank_account_number,
+        "iban": s.bank_iban,
+        "branch": s.bank_branch,
+        "qr_url": s.bank_qr_url,
+        "instructions": s.bank_instructions,
+        "proof_whatsapp": s.bank_proof_whatsapp,
+        "proof_email": s.bank_proof_email,
+    }

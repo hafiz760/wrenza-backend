@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException
-from pydantic import EmailStr, Field, SecretStr
+from pydantic import EmailStr, Field, SecretStr, field_validator
 
 from app.core.deps import AdminUser, DbSession
 from app.db.models.settings import StoreSettings
@@ -22,6 +22,16 @@ class StoreSettingsOut(CamelModel):
     low_stock_threshold: int
     maintenance_mode: bool
     safepay_enabled: bool
+    bank_transfer_enabled: bool
+    bank_name: str | None
+    bank_account_title: str | None
+    bank_account_number: str | None
+    bank_iban: str | None
+    bank_branch: str | None
+    bank_qr_url: str | None
+    bank_instructions: str | None
+    bank_proof_whatsapp: str | None
+    bank_proof_email: str | None
     instagram_enabled: bool
     instagram_business_id: str | None
     instagram_token_configured: bool
@@ -39,9 +49,39 @@ class StoreSettingsUpdate(CamelModel):
     low_stock_threshold: Annotated[int, Field(ge=0)] | None = None
     maintenance_mode: bool | None = None
     safepay_enabled: bool | None = None
+    bank_transfer_enabled: bool | None = None
+    bank_name: Annotated[str, Field(max_length=100)] | None = None
+    bank_account_title: Annotated[str, Field(max_length=150)] | None = None
+    bank_account_number: Annotated[str, Field(max_length=50)] | None = None
+    bank_iban: Annotated[str, Field(max_length=50)] | None = None
+    bank_branch: Annotated[str, Field(max_length=150)] | None = None
+    bank_qr_url: Annotated[str, Field(max_length=500, pattern=r"^(https://.*)?$")] | None = None
+    bank_instructions: Annotated[str, Field(max_length=1000)] | None = None
+    # International format without "+", as wa.me links require.
+    bank_proof_whatsapp: Annotated[str, Field(pattern=r"^([1-9][0-9]{7,18})?$")] | None = None
+    bank_proof_email: EmailStr | None = None
     instagram_enabled: bool | None = None
     instagram_business_id: Annotated[str, Field(max_length=255)] | None = None
     instagram_access_token: Annotated[SecretStr, Field(max_length=500)] | None = None
+
+    @field_validator(
+        "bank_name",
+        "bank_account_title",
+        "bank_account_number",
+        "bank_iban",
+        "bank_branch",
+        "bank_qr_url",
+        "bank_instructions",
+        "bank_proof_whatsapp",
+        "bank_proof_email",
+        mode="before",
+    )
+    @classmethod
+    def blank_means_empty(cls, v):
+        """A cleared form field arrives as "" and is stored as NULL."""
+        if isinstance(v, str):
+            return v.strip() or None
+        return v
 
 
 def _to_out(s: StoreSettings) -> StoreSettingsOut:
@@ -56,6 +96,16 @@ def _to_out(s: StoreSettings) -> StoreSettingsOut:
         low_stock_threshold=s.low_stock_threshold,
         maintenance_mode=s.maintenance_mode,
         safepay_enabled=s.safepay_enabled,
+        bank_transfer_enabled=s.bank_transfer_enabled,
+        bank_name=s.bank_name,
+        bank_account_title=s.bank_account_title,
+        bank_account_number=s.bank_account_number,
+        bank_iban=s.bank_iban,
+        bank_branch=s.bank_branch,
+        bank_qr_url=s.bank_qr_url,
+        bank_instructions=s.bank_instructions,
+        bank_proof_whatsapp=s.bank_proof_whatsapp,
+        bank_proof_email=s.bank_proof_email,
         instagram_enabled=s.instagram_enabled,
         instagram_business_id=s.instagram_business_id,
         instagram_token_configured=bool(s.instagram_access_token),
@@ -93,6 +143,15 @@ async def update_settings(
         raise HTTPException(
             status_code=422,
             detail="Instagram requires both a Business ID and access token before it can be enabled.",
+        )
+
+    if settings.bank_transfer_enabled and (
+        not settings.bank_account_title
+        or not (settings.bank_account_number or settings.bank_iban)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Bank deposit needs an account title and an account number or IBAN before it can be enabled.",
         )
 
     await db.commit()

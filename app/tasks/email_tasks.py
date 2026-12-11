@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.security import decrypt_email_verification_code
 from app.db.models.order import Order
 from app.db.session import AsyncSessionLocal
+from app.services import settings_service
 from app.services.email import Mailbox, send_email
 from app.services.email.render import render
 
@@ -57,6 +58,8 @@ def _order_context(order: Order) -> dict:
         "shipping": float(order.shipping),
         "total": float(order.total),
         "address": order.shipping_address or {},
+        "payment_method": order.payment_method,
+        "bank": None,
     }
 
 
@@ -81,13 +84,21 @@ async def send_order_confirmation(ctx: dict, order_id: str) -> None:
             logger.error("Confirmation skipped — order not found", order_id=order_id)
             return
         context = _order_context(order)
+        bank_transfer = order.payment_method == "Bank Transfer"
+        if bank_transfer:
+            store = await settings_service.get_or_create(session)
+            context["bank"] = settings_service.bank_details(store)
 
     if context["email"]:
         subject = f"Order confirmed — {context['order_number']}"
         html, text = render(
             "order_confirmation",
             subject=subject,
-            preheader=f"We have your order. Rs. {context['total']:,.0f} on delivery.",
+            preheader=(
+                f"Please deposit Rs. {context['total']:,.0f} and send us the receipt."
+                if bank_transfer
+                else f"We have your order. Rs. {context['total']:,.0f} on delivery."
+            ),
             **context,
         )
         await send_email(

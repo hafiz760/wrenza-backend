@@ -3,7 +3,7 @@ from datetime import datetime
 from fastapi import APIRouter, Query
 
 from app.core.deps import AdminUser, DbSession, RedisClient
-from app.schemas.order import OrderStatusUpdate
+from app.schemas.order import OrderStatusUpdate, PaymentStatusUpdate
 from app.services import order_service
 
 router = APIRouter(prefix="/orders", tags=["Admin - Orders"])
@@ -45,6 +45,16 @@ async def update_order_status(
 ):
     """Move the order through its lifecycle. Cancelling restores stock."""
     return await order_service.update_order_status(db, order_id, data, admin_id=admin.id)
+
+
+@router.put("/{order_id}/payment")
+async def update_payment_status(
+    order_id: str, data: PaymentStatusUpdate, admin: AdminUser, db: DbSession
+):
+    """Mark a bank deposit order paid once the receipt has been checked."""
+    return await order_service.set_payment_status(
+        db, order_id, data.payment_status, admin_id=admin.id
+    )
 
 
 @router.post("/{order_id}/cancel")

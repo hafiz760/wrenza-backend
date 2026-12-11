@@ -7,6 +7,20 @@ from app.schemas.common import CamelModel
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
 
+class BankTransferOut(CamelModel):
+    """The account customers deposit into, and where to send the receipt."""
+
+    bank_name: str | None
+    account_title: str
+    account_number: str | None
+    iban: str | None
+    branch: str | None
+    qr_url: str | None
+    instructions: str | None
+    proof_whatsapp: str | None
+    proof_email: str | None
+
+
 class PublicSettingsOut(CamelModel):
     """What pricing displays and the site gate need.
 
@@ -26,6 +40,8 @@ class PublicSettingsOut(CamelModel):
     free_shipping_threshold: float
     maintenance_mode: bool
     safepay_enabled: bool
+    # None while bank deposit is switched off, so the account is not published.
+    bank_transfer: BankTransferOut | None
     instagram_enabled: bool
 
 
@@ -39,5 +55,10 @@ async def get_public_settings(db: DbSession):
         free_shipping_threshold=float(s.free_shipping_threshold),
         maintenance_mode=s.maintenance_mode,
         safepay_enabled=s.safepay_enabled,
+        bank_transfer=(
+            BankTransferOut(**settings_service.bank_details(s))
+            if s.bank_transfer_enabled
+            else None
+        ),
         instagram_enabled=s.instagram_enabled,
     )
